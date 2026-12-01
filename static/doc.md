@@ -33,6 +33,10 @@ With great power comes great responsiblity, to remember the power of `neovim` he
 | `L`           | Toggle `lsp_diagnostic: hover`            |
 | `gcc`         | Toggle comment                            |
 
+Neotest selects the adapter per file. Ginkgo spec files go to the Ginkgo
+adapter, and standard Go `testing` files go to the Go adapter, including when
+both types of tests share a module.
+
 ### Helpers
 
 | Action            | description                                                       |

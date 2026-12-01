@@ -1,18 +1,19 @@
 {
   pkgs,
-  config,
   lib,
   ...
-}: {
+}:
+{
   plugins = {
     conform-nvim = {
       settings = {
         formatters_by_ft = {
-          json = ["jsonfmt"];
+          json = [ "prettier" ];
+          jsonc = [ "prettier" ];
         };
         formatters = {
-          jsonfmt = {
-            command = lib.getExe pkgs.jsonfmt;
+          prettier = {
+            command = lib.getExe pkgs.prettier;
           };
         };
       };
@@ -20,9 +21,5 @@
     lsp.servers.jsonls = {
       enable = true;
     };
-  };
-
-  plugins.treesitter = {
-    grammarPackages = with config.plugins.treesitter.package.builtGrammars; [json];
   };
 }

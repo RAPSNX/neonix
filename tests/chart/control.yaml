@@ -1,0 +1,6 @@
+{{- if and .Values.enabled .Release.IsInstall }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: controlled
+{{- end }}

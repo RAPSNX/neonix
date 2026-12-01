@@ -2,6 +2,7 @@
   autoGroups = {
     highlight_yank.clear = true;
     fast_fold.clear = true;
+    tool_windows.clear = true;
   };
   autoCmd = [
     {
@@ -14,7 +15,8 @@
     }
     # Treesitter fold performance optimization during typing in Insert mode
     {
-      event = [ "InsertEnter" ];
+      event = [ "ModeChanged" ];
+      pattern = [ "*:i" ];
       group = "fast_fold";
       desc = "Disable treesitter foldexpr during Insert mode for smooth typing";
       callback = {
@@ -29,7 +31,8 @@
       };
     }
     {
-      event = [ "InsertLeave" ];
+      event = [ "ModeChanged" ];
+      pattern = [ "i:*" ];
       group = "fast_fold";
       desc = "Restore treesitter foldexpr after exiting Insert mode";
       callback = {
@@ -39,6 +42,28 @@
               vim.wo.foldmethod = "expr"
               vim.w.foldmethod_before_insert = nil
             end
+          end
+        '';
+      };
+    }
+    {
+      event = [ "FileType" ];
+      group = "tool_windows";
+      pattern = [
+        "help"
+        "qf"
+        "dap-float"
+      ];
+      desc = "Configure generic tool windows";
+      callback = {
+        __raw = ''
+          function(event)
+            vim.bo[event.buf].buflisted = false
+            vim.keymap.set("n", "q", "<cmd>close<cr>", {
+              buffer = event.buf,
+              silent = true,
+              desc = "Close window",
+            })
           end
         '';
       };
