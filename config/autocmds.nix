@@ -15,7 +15,8 @@
     }
     # Treesitter fold performance optimization during typing in Insert mode
     {
-      event = [ "InsertEnter" ];
+      event = [ "ModeChanged" ];
+      pattern = [ "*:i" ];
       group = "fast_fold";
       desc = "Disable treesitter foldexpr during Insert mode for smooth typing";
       callback = {
@@ -30,7 +31,8 @@
       };
     }
     {
-      event = [ "InsertLeave" ];
+      event = [ "ModeChanged" ];
+      pattern = [ "i:*" ];
       group = "fast_fold";
       desc = "Restore treesitter foldexpr after exiting Insert mode";
       callback = {

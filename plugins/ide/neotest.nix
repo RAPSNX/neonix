@@ -50,8 +50,8 @@
         }
         {
           __unkeyed-1 = "<leader>to";
-          __unkeyed-2 = ''<cmd>lua require("neotest").output_panel.toggle()<CR>'';
-          desc = "Toggle test output panel";
+          __unkeyed-2 = ''<cmd>lua require("neotest").output.open({ enter = true })<CR>'';
+          desc = "Show test output";
         }
       ];
 
