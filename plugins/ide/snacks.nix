@@ -22,7 +22,14 @@
       notifier.enabled = true;
       notify.enabled = true;
       image.enabled = true;
-      input.enabled = true;
+      input = {
+        enabled = true;
+        win = {
+          relative = "cursor";
+          row = -3;
+          col = 0;
+        };
+      };
       picker = {
         enabled = true;
         ui_select = true;

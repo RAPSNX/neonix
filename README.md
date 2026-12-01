@@ -31,6 +31,13 @@ nix run .
 
 ```
 
+The greeter shows the commit when Nix supplies it. To include the branch name
+when running from a local checkout, pass it explicitly during evaluation.
+
+```bash
+NEONIX_BUILD_REF="$(git branch --show-current)" nix run --impure .
+```
+
 ## 🏠 Home-manager
 
 ```nix

@@ -127,11 +127,9 @@ assert_parser("markdown")
 assert_parser("markdown_inline")
 vim.cmd("RenderMarkdown enable")
 vim.wait(500)
-local rendered = 0
-for _, ns in pairs(vim.api.nvim_get_namespaces()) do
-  rendered = rendered + #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})
-end
-assert(rendered > 0, "render-markdown produced no extmarks")
+local markdown_ns = vim.api.nvim_get_namespaces()["render-markdown.nvim"]
+assert(markdown_ns and #vim.api.nvim_buf_get_extmarks(0, markdown_ns, 0, -1, {}) > 0,
+  "render-markdown produced no extmarks")
 assert(pcall(require, "dropbar.api"))
 assert(vim.o.winbar:find("dropbar", 1, true))
 assert_map("<leader>;", "dropbar.api")
@@ -142,6 +140,21 @@ assert(vim.bo.expandtab and vim.bo.shiftwidth == 2, "Guess Indent did not detect
 edit("tests/editorconfig/sample.lua")
 assert(vim.bo.expandtab and vim.bo.shiftwidth == 3, "EditorConfig did not override Guess Indent")
 
+-- JSONC formatting must preserve syntax that strict JSON does not accept.
+local jsonc_buf = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_buf_set_name(jsonc_buf, vim.fn.tempname() .. ".jsonc")
+vim.api.nvim_set_current_buf(jsonc_buf)
+vim.bo[jsonc_buf].filetype = "jsonc"
+vim.api.nvim_buf_set_lines(jsonc_buf, 0, -1, false, { "{", "// keep", '"value":1,', "}" })
+local format_error
+require("conform").format({ async = false, lsp_format = "never" }, function(err)
+  format_error = err
+end)
+assert(not format_error, format_error)
+assert(vim.deep_equal(vim.api.nvim_buf_get_lines(jsonc_buf, 0, -1, false),
+  { "{", "  // keep", '  "value": 1,', "}" }), "JSONC formatting lost the comment or trailing comma")
+vim.api.nvim_buf_delete(jsonc_buf, { force = true })
+
 -- Treesitter and LSP retain Nix and Helm support without legacy Vim plugins.
 edit("flake.nix")
 assert(vim.bo.filetype == "nix")
@@ -151,6 +164,8 @@ edit("tests/chart/templates/deployment.yaml")
 assert(vim.bo.filetype == "helm")
 assert_parser("helm")
 assert(vim.lsp.config.helm_ls)
+edit("tests/chart/control.yaml")
+assert(vim.bo.filetype == "helm", "Helm control directive outside templates/ was missed")
 -- Grammars with no filetype of their own here: lua backs nixvimInjections and
 -- .lua buffers, regex is pulled in by other parsers' injections.
 for _, lang in ipairs({ "lua", "regex" }) do
@@ -178,7 +193,51 @@ vim.api.nvim_buf_delete(dap_buf, { force = true })
 
 assert(not package.loaded["diffview"])
 assert(not package.loaded["trouble"])
+edit("tests/go-ginkgo/spec_test.go")
+local ginkgo_buf = vim.api.nvim_get_current_buf()
+edit("tests/go-ginkgo/plain_test.go")
+local mixed_go_buf = vim.api.nvim_get_current_buf()
+edit("tests/go-plain/plain_test.go")
+local previous_cwd = vim.uv.cwd()
+vim.cmd.cd(vim.fs.joinpath(root, "tests/go-plain"))
 require("lz.n").trigger_load("neotest")
+local neotest = require("neotest")
+local nio = require("nio")
+local function assert_test_position(path, name)
+  edit(path)
+  local buf = vim.api.nvim_get_current_buf()
+  local filename = vim.api.nvim_buf_get_name(buf)
+  local line = vim.fn.search(name, "cnw")
+  assert(line > 0, "missing test in fixture: " .. name)
+  vim.api.nvim_win_set_cursor(0, { line, 0 })
+  local done, failure
+  nio.run(function()
+    local file = neotest.run.get_tree_from_args({ filename })
+    assert(file and file:data().type == "file", "test file was not discovered: " .. path)
+    local nearest = neotest.run.get_tree_from_args()
+    assert(nearest and nearest:data().type == "test" and nearest:data().name:find(name, 1, true),
+      "nearest test was not discovered: " .. path)
+  end, function(ok, err)
+    done, failure = true, not ok and err
+  end)
+  assert(vim.wait(5000, function() return done end), "timed out discovering " .. path)
+  assert(not failure, failure)
+end
+assert_test_position("tests/go-plain/plain_test.go", "TestPlain")
+local mixed_root = vim.fs.joinpath(root, "tests/go-ginkgo")
+assert(vim.wait(5000, function()
+  local ginkgo_id, go_id = "neotest-ginkgo:" .. mixed_root, "neotest-go:" .. mixed_root
+  local adapters = neotest.state.adapter_ids()
+  if not vim.tbl_contains(adapters, ginkgo_id) or not vim.tbl_contains(adapters, go_id) then
+    return false
+  end
+  local spec = neotest.state.status_counts(ginkgo_id, { buffer = ginkgo_buf })
+  local plain = neotest.state.status_counts(go_id, { buffer = mixed_go_buf })
+  return spec and spec.total == 1 and plain and plain.total == 1
+end), "Go and Ginkgo tests in an already-open module were not discovered at startup")
+assert_test_position("tests/go-ginkgo/spec_test.go", "is routed to the Ginkgo adapter")
+assert_test_position("tests/go-ginkgo/plain_test.go", "TestPlain")
+vim.cmd.cd(previous_cwd)
 local ginkgo_dap = require("neotest-ginkgo.dap").build({
   focus_dir_path = "/tmp/neotest-ginkgo",
   report_output_path = "/tmp/neotest-ginkgo/report.json",
@@ -192,16 +251,6 @@ assert(vim.deep_equal(ginkgo_dap.args, {
   "--ginkgo.focus-file", "/tmp/neotest-ginkgo/example_test.go:42",
   "--ginkgo.focus", "example spec",
 }))
--- Ginkgo vs plain Go is decided per go.mod, so assert the runner a repo gets
--- rather than any internal flag.
-local nconfig = require("neotest.config")
-local function adapter_for(fixture, file)
-  edit(fixture .. "/" .. file)
-  local project = nconfig.projects[vim.fs.joinpath(root, fixture)]
-  return project and project.adapters[1] and project.adapters[1].name
-end
-assert(adapter_for("tests/go-ginkgo", "spec_test.go") == "neotest-ginkgo")
-assert(adapter_for("tests/go-plain", "plain_test.go") == "neotest-go")
 vim.cmd("DiffviewClose")
 vim.cmd("Trouble diagnostics toggle")
 assert(package.loaded["diffview"])

@@ -59,6 +59,12 @@
   };
 
   extraConfigLua = ''
+    local helm_roots = {
+      Values = true, Release = true, Chart = true, Files = true, Capabilities = true,
+    }
+    local helm_commands = { template = true, include = true, define = true }
+    local helm_control = { ["if"] = true, range = true, with = true }
+
     vim.filetype.add({
       extension = {
         gotmpl = "gotmpl",
@@ -73,18 +79,19 @@
           -- Fast in-memory check (only runs once upon opening a file)
           if bufnr and bufnr > 0 then
             local lines = vim.api.nvim_buf_get_lines(bufnr, 0, 100, false)
-            for _, line in ipairs(lines) do
-              if
-                line:match("{{%-?%s*%.Values")
-                or line:match("{{%-?%s*%.Release")
-                or line:match("{{%-?%s*%.Chart")
-                or line:match("{{%-?%s*%.Files")
-                or line:match("{{%-?%s*%.Capabilities")
-                or line:match("{{%-?%s*template%s")
-                or line:match("{{%-?%s*include%s")
-                or line:match("{{%-?%s*define%s")
-              then
+            for action in table.concat(lines, "\n"):gmatch("{{%-?%s*(.-)}}") do
+              local command = action:match("^(%a+)%s")
+              if helm_roots[action:match("^%.([%w_]+)")] or helm_commands[command] then
                 return "helm"
+              end
+              if helm_control[command] then
+                -- Control expressions can contain function calls or variable
+                -- assignments before the first Helm value.
+                for root in action:gmatch("[%s(]%.([%w_]+)") do
+                  if helm_roots[root] then
+                    return "helm"
+                  end
+                end
               end
             end
           end

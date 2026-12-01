@@ -4,9 +4,17 @@
   ...
 }:
 let
-  ref = self.ref or self.sourceInfo.ref or "no-ref";
-  rev = self.shortRev or self.dirtyShortRev or "no-rev";
-  version = "${ref}:${rev}";
+  # A ref names a branch or tag. Pure flake evaluation usually exposes only
+  # the revision, which is the abbreviated commit hash.
+  ref = self.ref or self.sourceInfo.ref or (builtins.getEnv "NEONIX_BUILD_REF");
+  rev = self.shortRev or self.dirtyShortRev or "";
+  version = lib.concatStringsSep ":" (
+    lib.filter (part: part != "") [
+      ref
+      rev
+    ]
+  );
+  versionLabel = lib.optionalString (version != "") " (${version})";
 in
 {
   plugins.mini = {
@@ -38,7 +46,7 @@ in
             section = "";
           }
         ];
-        footer = "I use nix btw. (${version}) -- RAPSN";
+        footer = "I use nix btw.${versionLabel} -- RAPSN";
       };
 
       files = { }; # mini file explorer

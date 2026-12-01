@@ -90,42 +90,67 @@
           -- `dap = {}` drops upstream's --ginkgo.v default via its public API.
           local ginkgo = require("neotest-ginkgo").setup({ dap = {} })
 
-          -- Ginkgo vs plain Go is a property of the module, not of the file:
-          -- both adapters claim every *_test.go and Neotest takes the first
-          -- match. Decide once per go.mod and let Neotest route by project root.
-          local configured = {}
-          local function configure_project(path)
-            if path == "" then
-              return
+          -- Use disjoint file predicates so Neotest can discover both kinds of
+          -- test in any module, including buffers open before lazy loading.
+          local imports = vim.treesitter.query.parse("go", [[
+            (import_spec path: [(interpreted_string_literal) (raw_string_literal)] @path)
+          ]])
+          local ginkgo_is_test_file = ginkgo.is_test_file
+          ginkgo.is_test_file = function(path)
+            if not ginkgo_is_test_file(path) then
+              return false
             end
-            local root = vim.fs.root(path, "go.mod")
-            if not root or configured[root] then
-              return
+
+            local fd = vim.uv.fs_open(path, "r", 438)
+            if not fd then
+              return false
             end
-            configured[root] = true
-            local uses_ginkgo = false
-            local fh = io.open(vim.fs.joinpath(root, "go.mod"), "r")
-            if fh then
-              uses_ginkgo = fh:read("*a"):find("github.com/onsi/ginkgo", 1, true) ~= nil
-              fh:close()
+            local stat = vim.uv.fs_fstat(fd)
+            local content = stat and vim.uv.fs_read(fd, stat.size, 0)
+            vim.uv.fs_close(fd)
+            if not content or not content:find("github.com/onsi/ginkgo", 1, true) then
+              return false
             end
-            neotest.setup_project(root, { adapters = { uses_ginkgo and ginkgo or go } })
+
+            local tree = vim.treesitter.get_string_parser(content, "go"):parse()[1]
+            for _, node in imports:iter_captures(tree:root(), content) do
+              local import = vim.treesitter.get_node_text(node, content):sub(2, -2)
+              if import == "github.com/onsi/ginkgo" or import == "github.com/onsi/ginkgo/v2" then
+                return true
+              end
+            end
+            return false
+          end
+
+          local go_is_test_file = go.is_test_file
+          go.is_test_file = function(path)
+            return go_is_test_file(path) and not ginkgo.is_test_file(path)
           end
 
           neotest.setup({
             output = {
               open_on_run = true,
             },
-            adapters = { go },
+            adapters = { go, ginkgo },
+            consumers = {
+              open_go_projects = function(client)
+                local nio = require("nio")
+                client.listeners.started = function()
+                  -- Neotest initially scans the working directory. Resolve
+                  -- other open tests after the first lookup has returned.
+                  nio.scheduler()
+                  for _, buf in ipairs(nio.api.nvim_list_bufs()) do
+                    if nio.api.nvim_buf_is_loaded(buf) then
+                      local path = nio.api.nvim_buf_get_name(buf)
+                      if vim.endswith(path, "_test.go") then
+                        client:get_position(path)
+                      end
+                    end
+                  end
+                end
+              end,
+            },
           })
-
-          vim.api.nvim_create_autocmd("FileType", {
-            pattern = "go",
-            callback = function(event)
-              configure_project(vim.api.nvim_buf_get_name(event.buf))
-            end,
-          })
-          configure_project(vim.api.nvim_buf_get_name(0))
 
           -- These filetypes do not exist until Neotest is loaded, so their
           -- buffer-local mappings can stay inside this lazy-load callback.

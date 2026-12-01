@@ -8,12 +8,12 @@
     conform-nvim = {
       settings = {
         formatters_by_ft = {
-          json = [ "jsonfmt" ];
-          jsonc = [ "jsonfmt" ];
+          json = [ "prettier" ];
+          jsonc = [ "prettier" ];
         };
         formatters = {
-          jsonfmt = {
-            command = lib.getExe pkgs.jsonfmt;
+          prettier = {
+            command = lib.getExe pkgs.prettier;
           };
         };
       };
