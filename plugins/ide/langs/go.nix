@@ -4,6 +4,23 @@
   lib,
   ...
 }:
+let
+  goDeepVersion = "0.0.17";
+  goDeepSrc = pkgs.fetchFromGitHub {
+    owner = "RAPSNX";
+    repo = "go-deep.nvim";
+    rev = "fd23001cfa42fa1b90532ccb8a7de90e35ea8f3e";
+    hash = "sha256-Mr0KNsMxnKbzt5mS7sgp1RKGAsbXKXR0ETvbG6aFRbI=";
+  };
+  goDeepBackend = pkgs.buildGoModule {
+    pname = "go-deep";
+    version = goDeepVersion;
+    src = goDeepSrc;
+    modRoot = "go";
+    subPackages = [ "." ];
+    vendorHash = null;
+  };
+in
 {
   extraPackages = with pkgs; [
     go
@@ -12,7 +29,36 @@
     golangci-lint
   ];
 
+  extraPlugins = [
+    (pkgs.vimUtils.buildVimPlugin {
+      pname = "go-deep.nvim";
+      version = goDeepVersion;
+      src = goDeepSrc;
+
+      postPatch = ''
+        # A project can select a newer Go toolchain. The Nix store backend is immutable.
+        substituteInPlace lua/go_deep/backend.lua \
+          --replace-fail 'return not read_build_version(M.built_version_file) or backend_parser_is_stale()' \
+                         'return not read_build_version(M.built_version_file)'
+      '';
+
+      postInstall = ''
+        install -Dm755 ${goDeepBackend}/bin/go "$out/bin/go-deep"
+        printf 'v%s\n' ${goDeepVersion} > "$out/bin/go-deep.version"
+      '';
+    })
+  ];
+
   plugins = {
+    blink-cmp.settings.sources = {
+      per_filetype.go.__raw = ''{ "go_deep", inherit_defaults = true }'';
+      providers.go_deep = {
+        name = "Go deep";
+        module = "go_deep.blink";
+        async = true;
+      };
+    };
+
     lint = {
       enable = true;
       lintersByFt.go = [ "golangcilint" ];
@@ -55,8 +101,7 @@
       '';
 
       extraOptions.settings.gopls = {
-        staticcheck = true;
-        completionBudget = "500ms";
+        diagnosticsDelay = "500ms";
       };
     };
 
@@ -97,6 +142,56 @@
   plugins.treesitter = {
     grammarPackages = with config.plugins.treesitter.package.builtGrammars; [ go ];
   };
+
+  extraConfigLua = ''
+    do
+      local lint = require("lint")
+      local namespace = lint.get_namespace("golangcilint")
+      -- nil means unattached, true means a result may need clearing.
+      local published = {}
+
+      local function invalidate(_, buf)
+        if not published[buf] then return end
+        published[buf] = false
+        vim.schedule(function()
+          if not published[buf] and vim.api.nvim_buf_is_valid(buf) then
+            vim.diagnostic.reset(namespace, buf)
+          end
+        end)
+      end
+
+      lint.linters.golangcilint = function()
+        local linter = vim.deepcopy(require("lint.linters.golangcilint"))
+        local parse = linter.parser
+        local buf = vim.api.nvim_get_current_buf()
+        local tick = vim.api.nvim_buf_get_changedtick(buf)
+        local modified = vim.bo[buf].modified
+
+        if published[buf] == nil then
+          vim.api.nvim_buf_attach(buf, false, {
+            on_lines = invalidate,
+            on_reload = invalidate,
+            on_detach = function(_, detached)
+              invalidate(nil, detached)
+              published[detached] = nil
+            end,
+          })
+          published[buf] = false
+        end
+
+        linter.parser = function(output, bufnr, cwd)
+          -- golangci-lint reads the file on disk. Discard output for an edited buffer.
+          if modified or not vim.api.nvim_buf_is_loaded(bufnr) or vim.bo[bufnr].modified
+            or vim.api.nvim_buf_get_changedtick(bufnr) ~= tick then
+            return {}
+          end
+          published[bufnr] = true
+          return parse(output, bufnr, cwd)
+        end
+        return linter
+      end
+    end
+  '';
 
   keymaps = [
     {

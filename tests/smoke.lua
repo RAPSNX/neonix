@@ -265,3 +265,59 @@ for _, lhs in ipairs({ " rf", " rs", " rj", " ri", " rq" }) do
   local map = vim.fn.maparg(lhs, "n", false, true)
   assert(map.buffer == 1, "missing gopls keymap: " .. lhs)
 end
+
+-- Exercise the real asynchronous nvim-lint pipeline with deterministic Go lint output.
+do
+  local lint = require("lint")
+  local lint_ns = lint.get_namespace("golangcilint")
+  local gopls_ns = vim.api.nvim_create_namespace("smoke-gopls")
+  local file = vim.fn.tempname() .. ".go"
+  vim.cmd.edit(file)
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "package smoke" })
+
+  local linter = require("lint.linters.golangcilint")
+  local cmd, args = linter.cmd, linter.args
+  linter.cmd = "sh"
+  local output = vim.json.encode({ Issues = { {
+    Pos = { Filename = file, Line = 1, Column = 1 },
+    FromLinter = "smoke-lint",
+    Text = "lint result",
+  } } })
+  linter.args = { "-c", 'printf "%s" "$1"', "smoke-lint", output }
+
+  local function lint_count()
+    return #vim.diagnostic.get(buf, { namespace = lint_ns })
+  end
+
+  local write = vim.o.write
+  vim.o.write = true -- The smoke test starts Neovim with -m.
+  vim.cmd("silent write")
+  assert(vim.wait(5000, function() return lint_count() == 1 end), "Go lint did not publish on save")
+  vim.diagnostic.reset(lint_ns, buf)
+  vim.cmd.normal(vim.g.mapleader .. "ll")
+  assert(vim.wait(5000, function() return lint_count() == 1 end), "manual Go lint did not publish")
+
+  vim.diagnostic.set(gopls_ns, buf, { { lnum = 0, col = 0, message = "gopls result" } })
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { "// edited" })
+  assert(vim.wait(500, function() return lint_count() == 0 end), "editing left stale Go lint diagnostics")
+  assert(#vim.diagnostic.get(buf, { namespace = gopls_ns }) == 1, "editing cleared gopls diagnostics")
+
+  local finished = false
+  vim.api.nvim_create_autocmd("DiagnosticChanged", {
+    buffer = buf,
+    once = true,
+    callback = function() finished = true end,
+  })
+  vim.cmd("silent write")
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { "// edited during lint" })
+  vim.cmd("silent noautocmd write")
+  assert(vim.wait(5000, function() return finished end), "timed out waiting for Go lint output")
+  assert(lint_count() == 0, "a pending Go lint run published diagnostics after an edit")
+
+  vim.cmd("silent write")
+  assert(vim.wait(5000, function() return lint_count() == 1 end), "Go lint did not refresh on save")
+  linter.cmd, linter.args, vim.o.write = cmd, args, write
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.fn.delete(file)
+end
