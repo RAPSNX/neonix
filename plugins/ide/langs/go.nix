@@ -4,6 +4,23 @@
   lib,
   ...
 }:
+let
+  goDeepVersion = "0.0.17";
+  goDeepSrc = pkgs.fetchFromGitHub {
+    owner = "RAPSNX";
+    repo = "go-deep.nvim";
+    rev = "fd23001cfa42fa1b90532ccb8a7de90e35ea8f3e";
+    hash = "sha256-Mr0KNsMxnKbzt5mS7sgp1RKGAsbXKXR0ETvbG6aFRbI=";
+  };
+  goDeepBackend = pkgs.buildGoModule {
+    pname = "go-deep";
+    version = goDeepVersion;
+    src = goDeepSrc;
+    modRoot = "go";
+    subPackages = [ "." ];
+    vendorHash = null;
+  };
+in
 {
   extraPackages = with pkgs; [
     go
@@ -12,7 +29,36 @@
     golangci-lint
   ];
 
+  extraPlugins = [
+    (pkgs.vimUtils.buildVimPlugin {
+      pname = "go-deep.nvim";
+      version = goDeepVersion;
+      src = goDeepSrc;
+
+      postPatch = ''
+        # A project can select a newer Go toolchain. The Nix store backend is immutable.
+        substituteInPlace lua/go_deep/backend.lua \
+          --replace-fail 'return not read_build_version(M.built_version_file) or backend_parser_is_stale()' \
+                         'return not read_build_version(M.built_version_file)'
+      '';
+
+      postInstall = ''
+        install -Dm755 ${goDeepBackend}/bin/go "$out/bin/go-deep"
+        printf 'v%s\n' ${goDeepVersion} > "$out/bin/go-deep.version"
+      '';
+    })
+  ];
+
   plugins = {
+    blink-cmp.settings.sources = {
+      per_filetype.go.__raw = ''{ "go_deep", inherit_defaults = true }'';
+      providers.go_deep = {
+        name = "Go deep";
+        module = "go_deep.blink";
+        async = true;
+      };
+    };
+
     lint = {
       enable = true;
       lintersByFt.go = [ "golangcilint" ];
@@ -55,8 +101,7 @@
       '';
 
       extraOptions.settings.gopls = {
-        staticcheck = true;
-        completionBudget = "500ms";
+        diagnosticsDelay = "500ms";
       };
     };
 
