@@ -143,6 +143,11 @@ in
     grammarPackages = with config.plugins.treesitter.package.builtGrammars; [ go ];
   };
 
+  extraFiles."queries/go/folds.scm".text = ''
+    ; extends
+    (argument_list) @fold
+  '';
+
   extraConfigLua = ''
     do
       local lint = require("lint")

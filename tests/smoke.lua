@@ -172,6 +172,35 @@ for _, lang in ipairs({ "lua", "regex" }) do
   assert_parser(lang)
 end
 
+-- Multiline Go calls fold independently of the enclosing function.
+local go_fold_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_set_current_buf(go_fold_buf)
+vim.api.nvim_buf_set_lines(go_fold_buf, 0, -1, false, {
+  "package fixture",
+  "",
+  "func fixture() {",
+  "  DescribeTable(",
+  '    "table",',
+  "    func(value int) {},",
+  "    Entry(",
+  '      "entry",',
+  "      1,",
+  "    ),",
+  "  )",
+  "}",
+})
+vim.bo.filetype = "go"
+vim.cmd.normal({ "zX", bang = true })
+for call, range in pairs({ DescribeTable = { 4, 11 }, Entry = { 7, 10 } }) do
+  local first, last = unpack(range)
+  vim.api.nvim_win_set_cursor(0, { first, 0 })
+  vim.cmd.normal({ "zc", bang = true })
+  assert(vim.fn.foldclosed(first) == first and vim.fn.foldclosedend(first) == last,
+    "incorrect fold range for " .. call)
+  vim.cmd.normal({ "zo", bang = true })
+end
+vim.api.nvim_buf_delete(go_fold_buf, { force = true })
+
 -- Grug-far preserves the lazy-loaded search/replace entrypoint.
 assert(not package.loaded["grug-far"])
 assert(vim.fn.exists(":GrugFar") == 2)
